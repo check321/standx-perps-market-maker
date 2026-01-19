@@ -20,6 +20,14 @@ from notifier import Notifier
 load_dotenv()
 
 
+def fmt_time(ms: bool = True) -> str:
+    """格式化北京时间（支持毫秒）"""
+    tz = ZoneInfo("Asia/Shanghai")
+    if ms:
+        return datetime.now(tz).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]  # 精确到毫秒
+    return datetime.now(tz).strftime("%Y-%m-%d %H:%M:%S")
+
+
 class MarketMaker:
     """双向限价单做市器"""
     
@@ -125,7 +133,7 @@ class MarketMaker:
         """
         检查余额并更新做市模式
         优先检查美股开盘时段，其次检查余额
-        
+
         Returns:
             True if mode changed, False otherwise
         """
@@ -133,7 +141,7 @@ class MarketMaker:
             old_mode = self.current_mode
             reason = ""
             new_mode = "normal"
-            
+
             # 第1步：优先检查美股开盘时段（如果启用）
             if self.force_degraded_on_us_open and self._is_us_market_open():
                 new_mode = "degraded_2"
@@ -144,10 +152,10 @@ class MarketMaker:
             else:
                 # 第2步：检查余额判断模式
                 balance_data = api.query_balance(self.auth)
-                print(f"  🔍 余额查询响应: {balance_data}")
-                
+                print(f"  🔍 [{fmt_time()}] 余额查询响应: {balance_data}")
+
                 total_balance = float(balance_data.get("balance") or balance_data.get("equity") or 0)
-                
+
                 if total_balance < self.balance_threshold_2:
                     new_mode = "degraded_2"
                     self.target_bps = 80
@@ -166,7 +174,7 @@ class MarketMaker:
                     self.min_bps = self.default_min_bps
                     self.max_bps = self.default_max_bps
                     reason = f"余额充足: {total_balance:.2f} USDT"
-            
+
             # 模式变化时打印日志并通知
             if new_mode != old_mode:
                 self.current_mode = new_mode
@@ -175,12 +183,11 @@ class MarketMaker:
                     "degraded_1": "降级模式1-手续费容忍",
                     "degraded_2": "降级模式2-止损"
                 }
-                beijing_tz = ZoneInfo("Asia/Shanghai")
-                beijing_time = datetime.now(beijing_tz).strftime("%Y-%m-%d %H:%M:%S")
-                print(f"\n🔄 模式切换 [{beijing_time}]: {mode_names.get(old_mode, old_mode)} → {mode_names.get(new_mode, new_mode)}")
+                beijing_time = fmt_time(ms=False)
+                print(f"\n🔄 [{beijing_time}] 模式切换: {mode_names.get(old_mode, old_mode)} → {mode_names.get(new_mode, new_mode)}")
                 print(f"   原因: {reason}")
                 print(f"   新挂单策略: target={self.target_bps} bps, 范围=[{self.min_bps}, {self.max_bps}]")
-                
+
                 # 发送通知
                 notify_msg = (
                     f"🔄 *模式切换* [{beijing_time}]\n"
@@ -190,13 +197,13 @@ class MarketMaker:
                     f"新策略: target={self.target_bps} bps, 范围=[{self.min_bps}, {self.max_bps}]"
                 )
                 self.notifier.send(notify_msg)
-                
+
                 return True
-            
+
             return False
-            
+
         except Exception as e:
-            print(f"  ⚠️ 模式更新失败: {e}，使用当前模式继续")
+            print(f"  ⚠️ [{fmt_time()}] 模式更新失败: {e}，使用当前模式继续")
             return False
         
     def get_current_price(self) -> float:
@@ -210,10 +217,10 @@ class MarketMaker:
     def close_position(self, market_price: float) -> bool:
         """
         平仓所有持仓（市价单）
-        
+
         Args:
             market_price: 当前市场价格
-            
+
         Returns:
             True if closed successfully, False otherwise
         """
@@ -221,22 +228,22 @@ class MarketMaker:
             positions = api.query_positions(self.auth, symbol=self.symbol)
             if not positions:
                 return True
-            
+
             position = positions[0]
             qty_str = position.get("qty")
             side = position.get("side")  # 可能为 None
             margin_mode = position.get("margin_mode")
             leverage = int(position.get("leverage")) if position.get("leverage") else None
-            
+
             # 打印持仓详情便于调试
-            print(f"  📍 持仓详情: qty={qty_str}, side={side}, margin_mode={margin_mode}, leverage={leverage}")
-            
+            print(f"  📍 [{fmt_time()}] 持仓详情: qty={qty_str}, side={side}, margin_mode={margin_mode}, leverage={leverage}")
+
             if not qty_str or float(qty_str) == 0:
                 print(f"  ⚠️ 持仓数量为 0，无需平仓")
                 return True
-            
+
             qty_f = float(qty_str)
-            
+
             # 判断平仓方向：StandX API 可能不返回 side 字段，需通过 qty 正负判断
             if qty_f > 0:
                 # qty > 0 通常表示多头 (buy)，平仓用 sell
@@ -249,9 +256,9 @@ class MarketMaker:
             else:
                 print(f"  ⚠️ 持仓数量为 0，无需平仓")
                 return True
-            
-            print(f"\n💰 检测到持仓，立即平仓: {close_side} {qty_send}")
-            
+
+            print(f"\n💰 [{fmt_time()}] 立即平仓: {close_side} {qty_send}")
+
             close_resp = api.new_market_order(
                 self.auth,
                 symbol=self.symbol,
@@ -262,20 +269,20 @@ class MarketMaker:
                 leverage=leverage,
                 time_in_force="ioc",
             )
-            
-            print(f"  ✅ 平仓请求已提交 (request_id: {close_resp.get('request_id')})，验证中...")
-            
+
+            print(f"  ✅ [{fmt_time()}] 平仓请求已提交 (request_id: {close_resp.get('request_id')})，验证中...")
+
             # 验证：轮询持仓是否已归零（最多30秒）
             start = time.time()
             while time.time() - start < 30:
                 time.sleep(1)
                 latest_positions = api.query_positions(self.auth, symbol=self.symbol)
                 if not latest_positions:
-                    print("  ✅ 持仓已清空")
+                    print(f"  ✅ [{fmt_time()}] 持仓已清空")
                     return True
                 latest_qty = float(latest_positions[0].get("qty") or 0)
                 if latest_qty == 0:
-                    print("  ✅ 持仓数量为 0（已平仓）")
+                    print(f"  ✅ [{fmt_time()}] 持仓数量为 0（已平仓）")
                     # 平仓成功通知
                     self.notifier.send(
                         f"✅ *平仓成功*\n"
@@ -284,8 +291,8 @@ class MarketMaker:
                         f"方向: {close_side}"
                     )
                     return True
-            
-            print("  ⚠️ 超时：持仓仍未归零，稍后会在下一轮重试")
+
+            print(f"  ⚠️ [{fmt_time()}] 超时：持仓仍未归零，稍后会在下一轮重试")
             # 平仓超时通知
             self.notifier.send(
                 f"⚠️ *平仓超时*\n"
@@ -295,7 +302,7 @@ class MarketMaker:
             )
             return False
         except Exception as e:
-            print(f"  ⚠️ 平仓失败: {e}")
+            print(f"  ⚠️ [{fmt_time()}] 平仓失败: {e}")
             # 平仓失败通知
             self.notifier.send(
                 f"❌ *平仓失败*\n"
@@ -321,9 +328,9 @@ class MarketMaker:
     def place_orders(self, market_price: float):
         """下双向限价单"""
         buy_price, sell_price = self.calculate_order_prices(market_price)
-        
-        print(f"\n📝 下双向限价单 (市价: {market_price:.2f}):")
-        
+
+        print(f"\n📝 [{fmt_time()}] 下双向限价单 (市价: {market_price:.2f}):")
+
         # 下买单
         try:
             buy_resp = api.new_limit_order(
@@ -340,7 +347,7 @@ class MarketMaker:
             print(f"  ✅ 买单: {self.qty} @ {buy_price:.2f} (request_id: {buy_resp.get('request_id')})")
         except Exception as e:
             print(f"  ❌ 买单失败: {e}")
-        
+
         # 下卖单
         try:
             sell_resp = api.new_limit_order(
@@ -387,23 +394,22 @@ class MarketMaker:
             orders_to_cancel.append(self.buy_order)
         if self.sell_order:
             orders_to_cancel.append(self.sell_order)
-        
+
         for order in orders_to_cancel:
             try:
                 cancel_resp = api.cancel_order(self.auth, order_id=order["id"])
-                print(f"  ✅ 取消 {order['side']} 订单 @ {order['price']}")
+                print(f"  ✅ [{fmt_time()}] 取消 {order['side']} 订单 @ {order['price']}")
             except Exception as e:
-                print(f"  ❌ 取消失败: {e}")
+                print(f"  ❌ [{fmt_time()}] 取消失败: {e}")
     
     def run(self, check_interval: float = 0.5):
         """
         运行做市策略（无限运行）
-        
+
         Args:
             check_interval: 检查间隔（秒，默认0.5秒）
         """
-        beijing_tz = ZoneInfo("Asia/Shanghai")
-        beijing_time = datetime.now(beijing_tz).strftime("%Y-%m-%d %H:%M:%S")
+        beijing_time = fmt_time(ms=False)
         print("=" * 60)
         print(f"双向限价单做市策略启动 - {beijing_time}")
         print("=" * 60)
@@ -414,7 +420,7 @@ class MarketMaker:
         print(f"余额阈值2（止损）: {self.balance_threshold_2} USDT")
         print(f"检查间隔: {check_interval}秒")
         print("=" * 60)
-        
+
         # 启动通知
         self.notifier.send(
             f"🚀 *做市策略启动*\n"
@@ -424,9 +430,9 @@ class MarketMaker:
             f"价格源: {self.price_source.upper()}\n"
             f"阈值: {self.balance_threshold_1}/{self.balance_threshold_2} USDT"
         )
-        
+
         # 初始化：检查余额并确定模式
-        print(f"\n🔍 检查余额并确定运行模式...")
+        print(f"\n🔍 [{fmt_time()}] 检查余额并确定运行模式...")
         self.check_and_update_mode()
         print(f"   当前模式: {self.current_mode}")
         print(f"   挂单策略: target={self.target_bps} bps, 范围=[{self.min_bps}, {self.max_bps}]")
@@ -436,32 +442,28 @@ class MarketMaker:
             while True:
                 # 检查是否收到关闭信号
                 if self._shutdown_requested:
-                    print(f"\n⏰ 收到关闭信号，停止策略")
+                    print(f"\n⏰ [{fmt_time()}] 收到关闭信号，停止策略")
                     break
-                
+
                 # 等待检查间隔
                 time.sleep(check_interval)
-                
+
                 # 获取当前价格（容错处理）
                 try:
                     market_price = self.get_current_price()
                 except Exception as e:
-                    print(f"  ⚠️ 跳过本次迭代，继续监控...")
+                    print(f"  ⚠️ [{fmt_time()}] 获取价格失败: {e}，跳过本次迭代")
                     continue
-                
-                # 获取北京时间
-                beijing_tz = ZoneInfo("Asia/Shanghai")
-                beijing_time = datetime.now(beijing_tz).strftime("%Y-%m-%d %H:%M:%S")
-                
-                print(f"\n市价: {market_price:.2f} (北京时间: {beijing_time})")
-                
+
+                print(f"\n📊 [{fmt_time()}] 市价: {market_price:.2f}")
+
                 # 第1步：检查持仓，存在则平仓
                 positions = api.query_positions(self.auth, symbol=self.symbol)
                 if positions:
                     position = positions[0]
                     qty = position.get("qty")
                     if qty and float(qty) != 0:
-                        print(f"\n💰 检测到持仓 (qty={qty})，立即平仓...")
+                        print(f"💰 [{fmt_time()}] 检测到持仓 (qty={qty})，立即平仓...")
                         try:
                             self.close_position(market_price)
                             # 平仓后检查余额并更新模式
@@ -469,45 +471,83 @@ class MarketMaker:
                         except Exception as e:
                             print(f"  ⚠️ 平仓失败: {e}，下次迭代重试...")
                         continue
-                
+
                 # 第2步：检查订单状态和偏离度
                 self.refresh_orders()
                 need_replace = False
                 reason = ""
-                
+
+                # P0-2: 优先检查订单完整性，任一订单缺失则安全降级
+                if not self.buy_order or not self.sell_order:
+                    missing = []
+                    if not self.buy_order:
+                        missing.append("买单")
+                    if not self.sell_order:
+                        missing.append("卖单")
+
+                    print(f"  ⚠️ [{fmt_time()}] 检测到订单缺失: {', '.join(missing)}")
+                    print(f"  🛡️ 安全降级：取消所有订单，等待下次循环重新挂单")
+
+                    # 取消可能存在的订单（防御性清理）
+                    self.cancel_all_orders()
+                    time.sleep(0.5)
+                    continue  # 跳过本轮，下次循环会检测到订单缺失并重新挂单
+
+                # 订单完整，继续检查偏离度
                 # 检查买单
-                if not self.buy_order:
+                buy_price = float(self.buy_order["price"])
+                buy_bps = abs((market_price - buy_price) / market_price * 10000)
+                print(f"  📗 买单: {buy_price:.2f} (偏离: {buy_bps:.1f} bps)")
+                if buy_bps < self.min_bps or buy_bps > self.max_bps:
                     need_replace = True
-                    reason = "缺少买单"
-                else:
-                    buy_price = float(self.buy_order["price"])
-                    buy_bps = abs((market_price - buy_price) / market_price * 10000)
-                    print(f"  📗 买单: {buy_price:.2f} (偏离: {buy_bps:.1f} bps)")
-                    if buy_bps < self.min_bps or buy_bps > self.max_bps:
-                        need_replace = True
-                        reason = f"买单偏离范围: {buy_bps:.1f} bps 不在 [{self.min_bps}, {self.max_bps}]"
-                
+                    reason = f"买单偏离范围: {buy_bps:.1f} bps 不在 [{self.min_bps}, {self.max_bps}]"
+
                 # 检查卖单
-                if not self.sell_order:
+                sell_price = float(self.sell_order["price"])
+                sell_bps = abs((sell_price - market_price) / market_price * 10000)
+                print(f"  📕 卖单: {sell_price:.2f} (偏离: {sell_bps:.1f} bps)")
+                if sell_bps < self.min_bps or sell_bps > self.max_bps:
                     need_replace = True
-                    reason = "缺少卖单" if not need_replace else reason
-                else:
-                    sell_price = float(self.sell_order["price"])
-                    sell_bps = abs((sell_price - market_price) / market_price * 10000)
-                    print(f"  📕 卖单: {sell_price:.2f} (偏离: {sell_bps:.1f} bps)")
-                    if sell_bps < self.min_bps or sell_bps > self.max_bps:
-                        need_replace = True
-                        reason = f"卖单偏离范围: {sell_bps:.1f} bps 不在 [{self.min_bps}, {self.max_bps}]" if not need_replace else reason
-                
+                    if not need_replace:
+                        reason = f"卖单偏离范围: {sell_bps:.1f} bps 不在 [{self.min_bps}, {self.max_bps}]"
+                    else:
+                        reason = f"{reason}, 卖单偏离: {sell_bps:.1f} bps"
+
                 # 如果需要重新下单
                 if need_replace:
-                    print(f"\n🚨 {reason}，取消所有订单并重新挂单...")
+                    print(f"\n🚨 [{fmt_time()}] {reason}，取消所有订单并重新挂单...")
                     self.cancel_all_orders()
                     time.sleep(1)
                     self.check_and_update_mode()
+
+                    # P0-1: 挂单前重新获取最新价格，防止使用陈旧价格
+                    original_price = market_price
+                    try:
+                        latest_price = self.get_current_price()
+                        price_change_bps = abs((latest_price - original_price) / original_price * 10000)
+
+                        # 价格变动阈值：允许的最大偏离的一半（保守策略）
+                        price_change_threshold = self.max_bps * 0.5
+
+                        if price_change_bps > price_change_threshold:
+                            print(f"  ⚠️ [{fmt_time()}] 价格变动过大 ({price_change_bps:.1f} bps > 阈值 {price_change_threshold:.1f} bps)")
+                            print(f"     原价格: {original_price:.2f}, 最新价格: {latest_price:.2f}")
+                            print(f"  🛡️ 跳过本次挂单，等待下次循环使用最新价格")
+                            continue
+
+                        # 价格变动在可接受范围内，使用最新价格挂单
+                        if price_change_bps > 1.0:  # 变动超过1 bps时打印提示
+                            print(f"  ℹ️ [{fmt_time()}] 价格已更新: {original_price:.2f} → {latest_price:.2f} ({price_change_bps:.1f} bps)")
+                        market_price = latest_price
+
+                    except Exception as e:
+                        print(f"  ⚠️ [{fmt_time()}] 获取最新价格失败: {e}")
+                        print(f"  🛡️ 跳过本次挂单，等待下次循环")
+                        continue
+
                     self.place_orders(market_price)
-                    
-                    # 订单重挂通知：按原因前缀（冒号前）去重 5 分钟
+
+                    # 订单重挂通知：按原因前缀（冒号前）去重
                     reason_key = (reason or "reorder").split(":", 1)[0].strip()
                     notify_msg = (
                         f"📝 *订单重挂*\n"
@@ -517,31 +557,31 @@ class MarketMaker:
                     )
                     # 使用 Notifier 的限流（相同 reason_key 在窗口内只发一次）
                     self.notifier.send(notify_msg, throttle_key=reason_key, throttle_seconds=self.reorder_throttle_seconds)
-                    
+
                     continue
-                
+
         except KeyboardInterrupt:
-            print(f"\n\n⚠️ 收到中断信号，停止策略...")
+            print(f"\n\n⚠️ [{fmt_time()}] 收到中断信号，停止策略...")
             self.notifier.send(
                 f"⚠️ *策略停止*\n"
                 f"交易对: `{self.symbol}`\n"
                 f"原因: 收到中断信号"
             )
         except Exception as e:
-            print(f"\n\n❌ 策略运行出现严重错误: {e}")
+            print(f"\n\n❌ [{fmt_time()}] 策略运行出现严重错误: {e}")
             print(f"   正在清理订单并退出...")
             self.notifier.send(
                 f"❌ *致命异常*\n"
                 f"交易对: `{self.symbol}`\n"
                 f"错误: {e}"
             )
-        
+
         # 清理：取消所有订单
-        print(f"\n🧹 清理所有订单...")
+        print(f"\n🧹 [{fmt_time()}] 清理所有订单...")
         self.cleanup()
-        
+
         print(f"\n" + "=" * 60)
-        print("策略已停止")
+        print(f"策略已停止 - {fmt_time(ms=False)}")
         print("=" * 60)
         
         # 停止通知
